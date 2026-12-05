@@ -2063,23 +2063,17 @@ function renderListing(){
   const statusColor={'上架中':'#10B981','待上架':'#6366F1','待下架':'#F59E0B','待補貨':'#EF4444','停賣':'#9CA3AF'};
   bodyEl.innerHTML=filtered.map(p=>{
     const iv=ivMap[p.id]||{inStock:0};
-    // Determine "overall" status: most common status across platforms (or first)
-    const allStatuses=plats.map(pl=>listing[p.id]?.[pl]?.status||'待上架');
-    const freq={};allStatuses.forEach(s=>freq[s]=(freq[s]||0)+1);
-    const overallStatus=Object.entries(freq).sort((a,b)=>b[1]-a[1])[0]?.[0]||'待上架';
     const listedCount=plats.filter(pl=>listing[p.id]?.[pl]?.listed).length;
     return '<tr>'
       +`<td class="prod-cell"><div style="display:flex;align-items:center;gap:8px">
-        <select class="status-sel" style="border-color:${statusColor[overallStatus]||'var(--border)'};color:${statusColor[overallStatus]||'var(--gray)'};font-weight:600;min-width:72px" onchange="setListingStatusAll('${p.id}',this.value)">
-          ${statusOpts.map(s=>`<option${s===overallStatus?' selected':''}>${s}</option>`).join('')}
-        </select>
         <div><strong>${p.name}</strong><br><span style="font-size:11px;color:var(--gray)">${p.id} · 庫存:${iv.inStock||0} · 上架:${listedCount}/${plats.length}</span></div>
       </div></td>`
       +plats.map(pl=>{
         const state=listing[p.id]?.[pl]||{listed:false,status:'待上架'};
         const listed=state.listed;
-        const platKey=pl.replace(/'/g,"\'");
-        return `<td><button class="toggle-btn ${listed?'on':'off'}" onclick="toggleListing('${p.id}','${platKey}',${listed})"></button></td>`;
+        const st=state.status||'待上架';
+        const platKey=pl.replace(/'/g,"\\'");
+        return `<td><div style="display:flex;flex-direction:column;align-items:center;gap:4px"><button class="toggle-btn ${listed?'on':'off'}" onclick="toggleListing('${p.id}','${platKey}',${listed})"></button><select class="status-sel" style="border-color:${statusColor[st]||'var(--border)'};color:${statusColor[st]||'var(--gray)'};font-weight:600;padding:2px 4px;font-size:11px" onchange="setListingStatus('${p.id}','${platKey}',this.value)">${statusOpts.map(s=>`<option${s===st?' selected':''}>${s}</option>`).join('')}</select></div></td>`;
       }).join('')
       +'</tr>';
   }).join('');
@@ -2111,7 +2105,7 @@ function setListingStatus(pid,plat,status){
   if(!listing[pid])listing[pid]={};
   if(!listing[pid][plat])listing[pid][plat]={listed:false,status:'待上架'};
   listing[pid][plat].status=status;
-  S.set(K.LISTING,listing);
+  S.set(K.LISTING,listing); renderListing();
 }
 function exportListing(){
   const prods=gP(); const plats=gPlats(); const listing=gListing(); const inv=gI();
