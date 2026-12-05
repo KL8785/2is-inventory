@@ -900,6 +900,7 @@ async function _doPersist(k,v){
   if(k==='iis2_plat'){ return _replaceAll('platforms','id',false,(v||[]).map((n,i)=>({name:NPLAT(n),sort_order:i}))); }
   if(k==='iis2_ship'){ return _replaceAll('shipping_methods','id',false,(v||[]).map((n,i)=>({name:n,sort_order:i}))); }
   if(k==='iis2_pfees'){ const obj=v||{}; return _replaceAll('platform_fees','platform',true,Object.keys(obj).map(p=>({platform:NPLAT(p),comm:obj[p].comm||0,fixed:obj[p].fixed||0,shipping:obj[p].shipping||0}))); }
+  if(k==='iis2_pstatus'){ const {error}=await sb.from('app_settings').upsert({key:'product_listing_status',value:v||{}},{onConflict:'key'}); if(error)throw error; return; }
   if(k==='iis2_listing'){ const obj=v||{},rows=[]; Object.keys(obj).forEach(pid=>Object.keys(obj[pid]||{}).forEach(pf=>{const c=obj[pid][pf]||{};rows.push({product_id:NID(pid),platform:NPLAT(pf),listed:!!c.listed,status:c.status||'待上架'});})); return _replaceAll('listings','product_id',true,rows); }
   if(k==='iis2_pkgdef'){ const obj=v||{}; return _replaceAll('packaging_defaults','category',true,Object.keys(obj).map(c=>({category:c,items:obj[c]||[]}))); }
   if(k==='iis2_fin'){ const obj=v||{}; return _replaceAll('finance_expenses','month',true,Object.keys(obj).map(m=>({month:m,items:(obj[m]&&obj[m].items)||[]}))); }
@@ -941,9 +942,9 @@ async function loadAll(){
   MEM['iis2_ship']=(ship.data||[]).map(x=>x.name);
   const pk={}; (pkg.data||[]).forEach(x=>pk[x.category]=x.items||[]); MEM['iis2_pkgdef']=pk;
   const fn={}; (fin.data||[]).forEach(x=>fn[x.month]={items:x.items||[]}); MEM['iis2_fin']=fn;
-  const st={}; (setg.data||[]).forEach(x=>st[x.key]=x.value); MEM['iis2_sd']=st.sd?st.sd.v:null;
+  const st={}; (setg.data||[]).forEach(x=>st[x.key]=x.value); MEM['iis2_sd']=st.sd?st.sd.v:null; MEM['iis2_pstatus']=st.product_listing_status||{};
 }
-const K={P:'iis2_p',I:'iis2_i',O:'iis2_o',R:'iis2_r',RT:'iis2_rt',SD:'iis2_sd',PLAT:'iis2_plat',PFEES:'iis2_pfees',LISTING:'iis2_listing',COSTS:'iis2_pcosts',SHIP:'iis2_ship',PKGDEF:'iis2_pkgdef',FIN:'iis2_fin'};
+const K={P:'iis2_p',I:'iis2_i',O:'iis2_o',R:'iis2_r',RT:'iis2_rt',SD:'iis2_sd',PLAT:'iis2_plat',PFEES:'iis2_pfees',LISTING:'iis2_listing',PSTATUS:'iis2_pstatus',COSTS:'iis2_pcosts',SHIP:'iis2_ship',PKGDEF:'iis2_pkgdef',FIN:'iis2_fin'};
 const DEFAULT_SHIPPING=['蝦皮物流','黑貓宅急便','711超商取貨','全家超商取貨','郵寄','自取','其他'];
 
 function gP(){return S.get(K.P)||[];}
@@ -953,6 +954,7 @@ function gR(){return S.get(K.R)||[];}
 function gRT(){return S.get(K.RT)||[];}
 function gPF(){return S.get(K.PFEES)||{};}
 function gListing(){return S.get(K.LISTING)||{};}
+function gPStatus(){return S.get(K.PSTATUS)||{};}
 function gCosts(){return S.get(K.COSTS)||{};}
 function gPlats(){return S.get(K.PLAT)||SEED.platforms;}
 function gShipping(){return S.get(K.SHIP)||DEFAULT_SHIPPING;}
@@ -2025,20 +2027,18 @@ function saveEditReturn(){
 // Listing sort state
 let _listSort={col:-1,dir:1};
 function renderListing(){
-  const prods=gP(); const plats=gPlats(); const listing=gListing(); const inv=gI();
+  const prods=gP(); const plats=gPlats(); const listing=gListing(); const pstatus=gPStatus(); const inv=gI();
   const search=(document.getElementById('f-lsearch')?.value||'').toLowerCase();
   const statusF=document.getElementById('f-lstatus')?.value||'';
   const headEl=document.getElementById('listing-thead');
   const bodyEl=document.getElementById('listing-tbody');
   if(!headEl||!bodyEl)return;
   const ivMap={};inv.forEach(i=>ivMap[i.productId]=i);
+  const getProdStatus=(p)=>pstatus[p.id]||(p.discontinued?'停賣':(listing[p.id]?.['2is']?.status||'待上架'));
   // Filter products
   let filtered=prods.filter(p=>{
     if(search&&!p.name.toLowerCase().includes(search)&&!p.id.toLowerCase().includes(search))return false;
-    if(statusF){
-      const hasStatus=plats.some(pl=>(listing[p.id]?.[pl]?.status||'待上架')===statusF);
-      if(!hasStatus)return false;
-    }
+    if(statusF&&getProdStatus(p)!==statusF)return false;
     return true;
   });
   // Sort
@@ -2063,17 +2063,20 @@ function renderListing(){
   const statusColor={'上架中':'#10B981','待上架':'#6366F1','待下架':'#F59E0B','待補貨':'#EF4444','停賣':'#9CA3AF'};
   bodyEl.innerHTML=filtered.map(p=>{
     const iv=ivMap[p.id]||{inStock:0};
+    const pSt=getProdStatus(p);
     const listedCount=plats.filter(pl=>listing[p.id]?.[pl]?.listed).length;
     return '<tr>'
       +`<td class="prod-cell"><div style="display:flex;align-items:center;gap:8px">
+        <select class="status-sel" style="border-color:${statusColor[pSt]||'var(--border)'};color:${statusColor[pSt]||'var(--gray)'};font-weight:600;min-width:72px" onchange="setProductListingStatus('${p.id}',this.value)">
+          ${statusOpts.map(s=>`<option${s===pSt?' selected':''}>${s}</option>`).join('')}
+        </select>
         <div><strong>${p.name}</strong><br><span style="font-size:11px;color:var(--gray)">${p.id} · 庫存:${iv.inStock||0} · 上架:${listedCount}/${plats.length}</span></div>
       </div></td>`
       +plats.map(pl=>{
         const state=listing[p.id]?.[pl]||{listed:false,status:'待上架'};
         const listed=state.listed;
-        const st=state.status||'待上架';
         const platKey=pl.replace(/'/g,"\\'");
-        return `<td><div style="display:flex;flex-direction:column;align-items:center;gap:4px"><button class="toggle-btn ${listed?'on':'off'}" onclick="toggleListing('${p.id}','${platKey}',${listed})"></button><select class="status-sel" style="border-color:${statusColor[st]||'var(--border)'};color:${statusColor[st]||'var(--gray)'};font-weight:600;padding:2px 4px;font-size:11px" onchange="setListingStatus('${p.id}','${platKey}',this.value)">${statusOpts.map(s=>`<option${s===st?' selected':''}>${s}</option>`).join('')}</select></div></td>`;
+        return `<td><button class="toggle-btn ${listed?'on':'off'}" onclick="toggleListing('${p.id}','${platKey}',${listed})"></button></td>`;
       }).join('')
       +'</tr>';
   }).join('');
@@ -2082,6 +2085,11 @@ function sortListing(col){
   if(_listSort.col===col)_listSort.dir*=-1;
   else{_listSort.col=col;_listSort.dir=1;}
   renderListing();
+}
+function setProductListingStatus(pid,status){
+  const ps=gPStatus();
+  ps[pid]=status;
+  S.set(K.PSTATUS,ps); renderListing();
 }
 function setListingStatusAll(pid,status){
   const plats=gPlats(); const listing=gListing();
